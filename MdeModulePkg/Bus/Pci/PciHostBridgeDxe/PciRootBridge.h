@@ -19,6 +19,9 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Protocol/CpuIo2.h>
 #include <Protocol/DevicePath.h>
 #include <Protocol/PciRootBridgeIo.h>
+#include <Protocol/PciDmaLimit.h>
+
+extern EDKII_PCI_ROOT_BRIDGE_DMA_IO_PROTOCOL  gPciRootBridgeDmaIo;
 #include <Library/DebugLib.h>
 #include <Library/DevicePathLib.h>
 #include <Library/BaseMemoryLib.h>

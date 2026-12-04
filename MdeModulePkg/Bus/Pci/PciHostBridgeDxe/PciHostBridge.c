@@ -619,6 +619,8 @@ InitializePciHostBridge (
                     RootBridge->DevicePath,
                     &gEfiPciRootBridgeIoProtocolGuid,
                     &RootBridge->RootBridgeIo,
+                    &gEdkiiPciRootBridgeDmaIoProtocolGuid,
+                    &gPciRootBridgeDmaIo,
                     NULL
                     );
     ASSERT_EFI_ERROR (Status);

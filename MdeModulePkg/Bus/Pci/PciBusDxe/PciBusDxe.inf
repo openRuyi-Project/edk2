@@ -66,6 +66,7 @@
   DebugLib
 
 [Protocols]
+  gEdkiiPciDeviceDmaLimitProtocolGuid             ## SOMETIMES_PRODUCES
   gEfiPciHotPlugRequestProtocolGuid               ## SOMETIMES_PRODUCES
   gEfiPciIoProtocolGuid                           ## BY_START
   gEfiDevicePathProtocolGuid                      ## BY_START

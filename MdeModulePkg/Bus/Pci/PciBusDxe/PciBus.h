@@ -16,6 +16,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Protocol/PciIo.h>
 #include <Protocol/LoadFile2.h>
 #include <Protocol/PciRootBridgeIo.h>
+#include <Protocol/PciDmaLimit.h>
 #include <Protocol/PciHotPlugRequest.h>
 #include <Protocol/DevicePath.h>
 #include <Protocol/PciPlatform.h>
@@ -316,6 +317,8 @@ struct _PCI_IO_DEVICE {
   //
   UINT8                                        EaFixedSecondaryBus;
   UINT8                                        EaFixedSubordinateBus;
+  EDKII_PCI_DEVICE_DMA_LIMIT                   DmaLimit;
+  EDKII_PCI_ROOT_BRIDGE_DMA_IO_PROTOCOL        *DmaIo;
 };
 
 #define PCI_IO_DEVICE_FROM_PCI_IO_THIS(a) \

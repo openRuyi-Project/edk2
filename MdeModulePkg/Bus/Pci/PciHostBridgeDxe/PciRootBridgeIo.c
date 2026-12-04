@@ -1337,21 +1337,25 @@ RootBridgeIoPciWrite (
   @param Mapping        The value to pass to Unmap() when the bus master DMA
                         operation is complete.
 
+  @param MaximumAddress Inclusive upper bound on the device DMA address.
+
   @retval EFI_SUCCESS            Success.
   @retval EFI_INVALID_PARAMETER  Invalid parameters found.
   @retval EFI_UNSUPPORTED        The HostAddress cannot be mapped as a common buffer.
   @retval EFI_DEVICE_ERROR       The System hardware could not map the requested address.
   @retval EFI_OUT_OF_RESOURCES   The request could not be completed due to lack of resources.
 **/
+STATIC
 EFI_STATUS
 EFIAPI
-RootBridgeIoMap (
+RootBridgeIoMapWithLimit (
   IN     EFI_PCI_ROOT_BRIDGE_IO_PROTOCOL            *This,
   IN     EFI_PCI_ROOT_BRIDGE_IO_PROTOCOL_OPERATION  Operation,
   IN     VOID                                       *HostAddress,
   IN OUT UINTN                                      *NumberOfBytes,
   OUT    EFI_PHYSICAL_ADDRESS                       *DeviceAddress,
-  OUT    VOID                                       **Mapping
+  OUT    VOID                                       **Mapping,
+  IN     EFI_PHYSICAL_ADDRESS                       MaximumAddress
   )
 {
   EFI_STATUS                Status;
@@ -1372,16 +1376,24 @@ RootBridgeIoMap (
     return EFI_INVALID_PARAMETER;
   }
 
+  if (MaximumAddress < MAX_UINT32) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  PhysicalAddress = (EFI_PHYSICAL_ADDRESS)(UINTN)HostAddress;
+  if ((*NumberOfBytes != 0) && (*NumberOfBytes - 1 > MAX_UINT64 - PhysicalAddress)) {
+    return EFI_INVALID_PARAMETER;
+  }
+
   RootBridge = ROOT_BRIDGE_FROM_THIS (This);
+  if (!RootBridge->DmaAbove4G || (Operation < EfiPciOperationBusMasterRead64)) {
+    MaximumAddress = MAX_UINT32;
+  }
 
   if (mIoMmu != NULL) {
-    if (!RootBridge->DmaAbove4G) {
-      //
-      // Clear 64bit support
-      //
-      if (Operation > EfiPciOperationBusMasterCommonBuffer) {
-        Operation = (EFI_PCI_ROOT_BRIDGE_IO_PROTOCOL_OPERATION)(Operation - EfiPciOperationBusMasterRead64);
-      }
+    // The IOMMU interface supplies 32-bit and unrestricted IOVAs.
+    if ((MaximumAddress != MAX_UINT64) && (Operation >= EfiPciOperationBusMasterRead64)) {
+      Operation = (EFI_PCI_ROOT_BRIDGE_IO_PROTOCOL_OPERATION)(Operation - EfiPciOperationBusMasterRead64);
     }
 
     Status = mIoMmu->Map (
@@ -1392,28 +1404,32 @@ RootBridgeIoMap (
                        DeviceAddress,
                        Mapping
                        );
+    if (!EFI_ERROR (Status) &&
+        ((*DeviceAddress > MaximumAddress) ||
+         ((*NumberOfBytes != 0) && (*NumberOfBytes - 1 > MaximumAddress - *DeviceAddress))))
+    {
+      mIoMmu->Unmap (mIoMmu, *Mapping);
+      *Mapping       = NULL;
+      *NumberOfBytes = 0;
+      return EFI_DEVICE_ERROR;
+    }
+
     return Status;
   }
 
-  PhysicalAddress = (EFI_PHYSICAL_ADDRESS)(UINTN)HostAddress;
-  if ((!RootBridge->DmaAbove4G ||
-       ((Operation != EfiPciOperationBusMasterRead64) &&
-        (Operation != EfiPciOperationBusMasterWrite64) &&
-        (Operation != EfiPciOperationBusMasterCommonBuffer64))) &&
-      ((PhysicalAddress + *NumberOfBytes) > SIZE_4GB))
-  {
-    //
-    // If the root bridge or the device cannot handle performing DMA above
-    // 4GB but any part of the DMA transfer being mapped is above 4GB, then
-    // map the DMA transfer to a buffer below 4GB.
-    //
+  if ((*NumberOfBytes == 0) && (PhysicalAddress > MaximumAddress)) {
+    return EFI_UNSUPPORTED;
+  }
 
+  if ((*NumberOfBytes != 0) &&
+      ((PhysicalAddress > MaximumAddress) || (*NumberOfBytes - 1 > MaximumAddress - PhysicalAddress)))
+  {
     if ((Operation == EfiPciOperationBusMasterCommonBuffer) ||
         (Operation == EfiPciOperationBusMasterCommonBuffer64))
     {
       //
       // Common Buffer operations can not be remapped.  If the common buffer
-      // if above 4GB, then it is not possible to generate a mapping, so return
+      // exceeds the DMA limit, it is not possible to generate a mapping, so return
       // an error.
       //
       return EFI_UNSUPPORTED;
@@ -1437,10 +1453,10 @@ RootBridgeIoMap (
     MapInfo->NumberOfBytes     = *NumberOfBytes;
     MapInfo->NumberOfPages     = EFI_SIZE_TO_PAGES (MapInfo->NumberOfBytes);
     MapInfo->HostAddress       = PhysicalAddress;
-    MapInfo->MappedHostAddress = SIZE_4GB - 1;
+    MapInfo->MappedHostAddress = MaximumAddress;
 
     //
-    // Allocate a buffer below 4GB to map the transfer to.
+    // Allocate the bounce buffer within the effective DMA limit.
     //
     Status = gBS->AllocatePages (
                     AllocateMaxAddress,
@@ -1455,24 +1471,19 @@ RootBridgeIoMap (
     }
 
     //
-    // If this is a read operation from the Bus Master's point of view,
-    // then copy the contents of the real buffer into the mapped buffer
-    // so the Bus Master can read the contents of the real buffer.
+    // Seed the bounce buffer even for a device write: Unmap has no actual
+    // transfer length and must preserve bytes left untouched by a short IN.
     //
-    if ((Operation == EfiPciOperationBusMasterRead) ||
-        (Operation == EfiPciOperationBusMasterRead64))
-    {
-      CopyMem (
-        (VOID *)(UINTN)MapInfo->MappedHostAddress,
-        (VOID *)(UINTN)MapInfo->HostAddress,
-        MapInfo->NumberOfBytes
-        );
-    }
+    CopyMem (
+      (VOID *)(UINTN)MapInfo->MappedHostAddress,
+      (VOID *)(UINTN)MapInfo->HostAddress,
+      MapInfo->NumberOfBytes
+      );
 
     InsertTailList (&RootBridge->Maps, &MapInfo->Link);
 
     //
-    // The DeviceAddress is the address of the maped buffer below 4GB
+    // The DeviceAddress is the address of the bounce buffer
     //
     *DeviceAddress = MapInfo->MappedHostAddress;
     //
@@ -1481,15 +1492,36 @@ RootBridgeIoMap (
     *Mapping = MapInfo;
   } else {
     //
-    // If the root bridge CAN handle performing DMA above 4GB or
-    // the transfer is below 4GB, so the DeviceAddress is simply the
-    // HostAddress
+    // The full transfer is directly addressable.
     //
     *DeviceAddress = PhysicalAddress;
     *Mapping       = NO_MAPPING;
   }
 
   return EFI_SUCCESS;
+}
+
+/** Standard PCI root bridge DMA service with no additional device limit. **/
+EFI_STATUS
+EFIAPI
+RootBridgeIoMap (
+  IN     EFI_PCI_ROOT_BRIDGE_IO_PROTOCOL            *This,
+  IN     EFI_PCI_ROOT_BRIDGE_IO_PROTOCOL_OPERATION  Operation,
+  IN     VOID                                       *HostAddress,
+  IN OUT UINTN                                      *NumberOfBytes,
+  OUT    EFI_PHYSICAL_ADDRESS                       *DeviceAddress,
+  OUT    VOID                                       **Mapping
+  )
+{
+  return RootBridgeIoMapWithLimit (
+           This,
+           Operation,
+           HostAddress,
+           NumberOfBytes,
+           DeviceAddress,
+           Mapping,
+           MAX_UINT64
+           );
 }
 
 /**
@@ -1602,6 +1634,8 @@ RootBridgeIoUnmap (
                      EFI_PCI_ATTRIBUTE_DUAL_ADDRESS_CYCLE may be used with this
                      function.
 
+  @param MaximumAddress Inclusive upper bound on the device DMA address.
+
   @retval EFI_SUCCESS            The requested memory pages were allocated.
   @retval EFI_INVALID_PARAMETER  MemoryType is invalid.
   @retval EFI_INVALID_PARAMETER  HostAddress is NULL.
@@ -1610,15 +1644,17 @@ RootBridgeIoUnmap (
                                  MEMORY_CACHED, and DUAL_ADDRESS_CYCLE.
   @retval EFI_OUT_OF_RESOURCES   The memory pages could not be allocated.
 **/
+STATIC
 EFI_STATUS
 EFIAPI
-RootBridgeIoAllocateBuffer (
+RootBridgeIoAllocateBufferWithLimit (
   IN  EFI_PCI_ROOT_BRIDGE_IO_PROTOCOL  *This,
   IN  EFI_ALLOCATE_TYPE                Type,
   IN  EFI_MEMORY_TYPE                  MemoryType,
   IN  UINTN                            Pages,
   OUT VOID                             **HostAddress,
-  IN  UINT64                           Attributes
+  IN  UINT64                           Attributes,
+  IN  EFI_PHYSICAL_ADDRESS             MaximumAddress
   )
 {
   EFI_STATUS                Status;
@@ -1650,13 +1686,17 @@ RootBridgeIoAllocateBuffer (
     return EFI_INVALID_PARAMETER;
   }
 
+  if (MaximumAddress < MAX_UINT32) {
+    return EFI_INVALID_PARAMETER;
+  }
+
   RootBridge = ROOT_BRIDGE_FROM_THIS (This);
+  if (!RootBridge->DmaAbove4G || ((Attributes & EFI_PCI_ATTRIBUTE_DUAL_ADDRESS_CYCLE) == 0)) {
+    MaximumAddress = MAX_UINT32;
+  }
 
   if (mIoMmu != NULL) {
-    if (!RootBridge->DmaAbove4G) {
-      //
-      // Clear DUAL_ADDRESS_CYCLE
-      //
+    if (MaximumAddress != MAX_UINT64) {
       Attributes &= ~((UINT64)EFI_PCI_ATTRIBUTE_DUAL_ADDRESS_CYCLE);
     }
 
@@ -1671,17 +1711,8 @@ RootBridgeIoAllocateBuffer (
     return Status;
   }
 
-  AllocateType = AllocateAnyPages;
-  if (!RootBridge->DmaAbove4G ||
-      ((Attributes & EFI_PCI_ATTRIBUTE_DUAL_ADDRESS_CYCLE) == 0))
-  {
-    //
-    // Limit allocations to memory below 4GB
-    //
-    AllocateType    = AllocateMaxAddress;
-    PhysicalAddress = (EFI_PHYSICAL_ADDRESS)(SIZE_4GB - 1);
-  }
-
+  AllocateType    = (MaximumAddress == MAX_UINT64) ? AllocateAnyPages : AllocateMaxAddress;
+  PhysicalAddress = MaximumAddress;
   Status = gBS->AllocatePages (
                   AllocateType,
                   MemoryType,
@@ -1693,6 +1724,29 @@ RootBridgeIoAllocateBuffer (
   }
 
   return Status;
+}
+
+/** Standard PCI root bridge DMA service with no additional device limit. **/
+EFI_STATUS
+EFIAPI
+RootBridgeIoAllocateBuffer (
+  IN  EFI_PCI_ROOT_BRIDGE_IO_PROTOCOL  *This,
+  IN  EFI_ALLOCATE_TYPE                Type,
+  IN  EFI_MEMORY_TYPE                  MemoryType,
+  IN  UINTN                            Pages,
+  OUT VOID                             **HostAddress,
+  IN  UINT64                           Attributes
+  )
+{
+  return RootBridgeIoAllocateBufferWithLimit (
+           This,
+           Type,
+           MemoryType,
+           Pages,
+           HostAddress,
+           Attributes,
+           MAX_UINT64
+           );
 }
 
 /**
@@ -1998,3 +2052,8 @@ RootBridgeIoConfiguration (
   *Resources = RootBridge->ConfigBuffer;
   return EFI_SUCCESS;
 }
+
+EDKII_PCI_ROOT_BRIDGE_DMA_IO_PROTOCOL  gPciRootBridgeDmaIo = {
+  RootBridgeIoMapWithLimit,
+  RootBridgeIoAllocateBufferWithLimit
+};

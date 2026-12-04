@@ -41,6 +41,7 @@
   TimerLib
 
 [Protocols]
+  gEdkiiPciRootBridgeDmaIoProtocolGuid            ## PRODUCES
   gEfiCpuIo2ProtocolGuid                          ## CONSUMES
   gEfiDevicePathProtocolGuid                      ## BY_START
   gEfiPciRootBridgeIoProtocolGuid                 ## BY_START

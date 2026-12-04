@@ -986,18 +986,24 @@ PciIoMap (
   }
 
   RootBridgeIoOperation = (EFI_PCI_ROOT_BRIDGE_IO_PROTOCOL_OPERATION)Operation;
-  if ((PciIoDevice->Attributes & EFI_PCI_IO_ATTRIBUTE_DUAL_ADDRESS_CYCLE) != 0) {
+  if (((PciIoDevice->Attributes & EFI_PCI_IO_ATTRIBUTE_DUAL_ADDRESS_CYCLE) != 0) &&
+      (PciIoDevice->DmaLimit.MaximumAddress != MAX_UINT32))
+  {
     RootBridgeIoOperation = (EFI_PCI_ROOT_BRIDGE_IO_PROTOCOL_OPERATION)(Operation + EfiPciOperationBusMasterRead64);
   }
 
-  Status = PciIoDevice->PciRootBridgeIo->Map (
-                                           PciIoDevice->PciRootBridgeIo,
-                                           RootBridgeIoOperation,
-                                           HostAddress,
-                                           NumberOfBytes,
-                                           DeviceAddress,
-                                           Mapping
-                                           );
+  if (PciIoDevice->DmaIo != NULL) {
+    Status = PciIoDevice->DmaIo->Map (
+                                   PciIoDevice->PciRootBridgeIo, RootBridgeIoOperation,
+                                   HostAddress, NumberOfBytes, DeviceAddress, Mapping,
+                                   PciIoDevice->DmaLimit.MaximumAddress
+                                   );
+  } else {
+    Status = PciIoDevice->PciRootBridgeIo->Map (
+                                             PciIoDevice->PciRootBridgeIo, RootBridgeIoOperation,
+                                             HostAddress, NumberOfBytes, DeviceAddress, Mapping
+                                             );
+  }
 
   if (EFI_ERROR (Status)) {
     REPORT_STATUS_CODE_WITH_DEVICE_PATH (
@@ -1030,6 +1036,11 @@ PciIoMap (
                                  *Mapping,
                                  IoMmuAttribute
                                  );
+      if (EFI_ERROR (Status)) {
+        PciIoDevice->PciRootBridgeIo->Unmap (PciIoDevice->PciRootBridgeIo, *Mapping);
+        *Mapping       = NULL;
+        *NumberOfBytes = 0;
+      }
     }
   }
 
@@ -1125,18 +1136,23 @@ PciIoAllocateBuffer (
 
   PciIoDevice = PCI_IO_DEVICE_FROM_PCI_IO_THIS (This);
 
-  if ((PciIoDevice->Attributes & EFI_PCI_IO_ATTRIBUTE_DUAL_ADDRESS_CYCLE) != 0) {
+  if (((PciIoDevice->Attributes & EFI_PCI_IO_ATTRIBUTE_DUAL_ADDRESS_CYCLE) != 0) &&
+      (PciIoDevice->DmaLimit.MaximumAddress != MAX_UINT32))
+  {
     Attributes |= EFI_PCI_ATTRIBUTE_DUAL_ADDRESS_CYCLE;
   }
 
-  Status = PciIoDevice->PciRootBridgeIo->AllocateBuffer (
-                                           PciIoDevice->PciRootBridgeIo,
-                                           Type,
-                                           MemoryType,
-                                           Pages,
-                                           HostAddress,
-                                           Attributes
-                                           );
+  if (PciIoDevice->DmaIo != NULL) {
+    Status = PciIoDevice->DmaIo->AllocateBuffer (
+                                   PciIoDevice->PciRootBridgeIo, Type, MemoryType, Pages,
+                                   HostAddress, Attributes, PciIoDevice->DmaLimit.MaximumAddress
+                                   );
+  } else {
+    Status = PciIoDevice->PciRootBridgeIo->AllocateBuffer (
+                                             PciIoDevice->PciRootBridgeIo, Type, MemoryType,
+                                             Pages, HostAddress, Attributes
+                                             );
+  }
 
   if (EFI_ERROR (Status)) {
     REPORT_STATUS_CODE_WITH_DEVICE_PATH (

@@ -206,6 +206,7 @@ RegisterPciDevice (
   )
 {
   EFI_STATUS           Status;
+  EFI_STATUS           CleanupStatus;
   VOID                 *PlatformOpRomBuffer;
   UINTN                PlatformOpRomSize;
   EFI_PCI_IO_PROTOCOL  *PciIo;
@@ -221,10 +222,24 @@ RegisterPciDevice (
                   PciIoDevice->DevicePath,
                   &gEfiPciIoProtocolGuid,
                   &PciIoDevice->PciIo,
+                  (PciIoDevice->DmaLimit.MaximumAddress != 0) ? &gEdkiiPciDeviceDmaLimitProtocolGuid : NULL,
+                  &PciIoDevice->DmaLimit,
                   NULL
                   );
   if (EFI_ERROR (Status)) {
     return Status;
+  }
+
+  Status = gBS->OpenProtocol (
+                  Controller,
+                  &gEfiPciRootBridgeIoProtocolGuid,
+                  (VOID **)&(PciIoDevice->PciRootBridgeIo),
+                  gPciBusDriverBinding.DriverBindingHandle,
+                  PciIoDevice->Handle,
+                  EFI_OPEN_PROTOCOL_BY_CHILD_CONTROLLER
+                  );
+  if (EFI_ERROR (Status)) {
+    goto UninstallDevice;
   }
 
   //
@@ -309,15 +324,7 @@ RegisterPciDevice (
                     NULL
                     );
     if (EFI_ERROR (Status)) {
-      gBS->UninstallMultipleProtocolInterfaces (
-             PciIoDevice->Handle,
-             &gEfiDevicePathProtocolGuid,
-             PciIoDevice->DevicePath,
-             &gEfiPciIoProtocolGuid,
-             &PciIoDevice->PciIo,
-             NULL
-             );
-      return Status;
+      goto CloseChild;
     }
   }
 
@@ -354,14 +361,6 @@ RegisterPciDevice (
                     NULL
                     );
     if (EFI_ERROR (Status)) {
-      gBS->UninstallMultipleProtocolInterfaces (
-             PciIoDevice->Handle,
-             &gEfiDevicePathProtocolGuid,
-             PciIoDevice->DevicePath,
-             &gEfiPciIoProtocolGuid,
-             &PciIoDevice->PciIo,
-             NULL
-             );
       if (HasEfiImage) {
         gBS->UninstallMultipleProtocolInterfaces (
                PciIoDevice->Handle,
@@ -371,20 +370,8 @@ RegisterPciDevice (
                );
       }
 
-      return Status;
+      goto CloseChild;
     }
-  }
-
-  Status = gBS->OpenProtocol (
-                  Controller,
-                  &gEfiPciRootBridgeIoProtocolGuid,
-                  (VOID **)&(PciIoDevice->PciRootBridgeIo),
-                  gPciBusDriverBinding.DriverBindingHandle,
-                  PciIoDevice->Handle,
-                  EFI_OPEN_PROTOCOL_BY_CHILD_CONTROLLER
-                  );
-  if (EFI_ERROR (Status)) {
-    return Status;
   }
 
   if (Handle != NULL) {
@@ -397,6 +384,32 @@ RegisterPciDevice (
   PciIoDevice->Registered = TRUE;
 
   return EFI_SUCCESS;
+
+CloseChild:
+  gBS->CloseProtocol (
+         Controller,
+         &gEfiPciRootBridgeIoProtocolGuid,
+         gPciBusDriverBinding.DriverBindingHandle,
+         PciIoDevice->Handle
+         );
+
+UninstallDevice:
+  CleanupStatus = gBS->UninstallMultipleProtocolInterfaces (
+                         PciIoDevice->Handle,
+                         &gEfiDevicePathProtocolGuid,
+                         PciIoDevice->DevicePath,
+                         &gEfiPciIoProtocolGuid,
+                         &PciIoDevice->PciIo,
+                         (PciIoDevice->DmaLimit.MaximumAddress != 0) ? &gEdkiiPciDeviceDmaLimitProtocolGuid : NULL,
+                         &PciIoDevice->DmaLimit,
+                         NULL
+                         );
+  if (EFI_ERROR (CleanupStatus)) {
+    return CleanupStatus;
+  }
+
+  PciIoDevice->Handle = NULL;
+  return Status;
 }
 
 /**
@@ -528,6 +541,8 @@ DeRegisterPciDevice (
                       &PciIoDevice->PciIo,
                       &gEfiBusSpecificDriverOverrideProtocolGuid,
                       &PciIoDevice->PciDriverOverride,
+                      (PciIoDevice->DmaLimit.MaximumAddress != 0) ? &gEdkiiPciDeviceDmaLimitProtocolGuid : NULL,
+                      &PciIoDevice->DmaLimit,
                       NULL
                       );
     } else {
@@ -537,6 +552,8 @@ DeRegisterPciDevice (
                       PciIoDevice->DevicePath,
                       &gEfiPciIoProtocolGuid,
                       &PciIoDevice->PciIo,
+                      (PciIoDevice->DmaLimit.MaximumAddress != 0) ? &gEdkiiPciDeviceDmaLimitProtocolGuid : NULL,
+                      &PciIoDevice->DmaLimit,
                       NULL
                       );
     }
