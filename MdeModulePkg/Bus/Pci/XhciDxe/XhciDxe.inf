@@ -53,6 +53,7 @@
   gEfiEventExitBootServicesGuid                 ## SOMETIMES_CONSUMES ## Event
 
 [Protocols]
+  gEdkiiPciDeviceDmaLimitProtocolGuid             ## SOMETIMES_CONSUMES
   gEfiPciIoProtocolGuid                         ## TO_START
   gEfiUsb2HcProtocolGuid                        ## BY_START
 

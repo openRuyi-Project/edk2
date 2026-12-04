@@ -8,6 +8,9 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
 #include "Xhci.h"
+#include <Protocol/PciDmaLimit.h>
+
+#define PCI_ID_VIA_VL805  0x34831106U
 
 //
 // Two arrays used to translate the XHCI port state (change)
@@ -1976,6 +1979,9 @@ XhcDriverBindingStart (
   UINT64                    Supports;
   UINT64                    OriginalPciAttributes;
   BOOLEAN                   PciAttributesSaved;
+  UINT32                      VendorDeviceId;
+  EDKII_PCI_DEVICE_DMA_LIMIT  *DmaLimit;
+  BOOLEAN                     UseDac;
   USB_XHCI_INSTANCE         *Xhc;
   EFI_DEVICE_PATH_PROTOCOL  *HcDevicePath;
 
@@ -2025,6 +2031,17 @@ XhcDriverBindingStart (
 
   PciAttributesSaved = TRUE;
 
+  Status = PciIo->Pci.Read (
+                        PciIo,
+                        EfiPciIoWidthUint32,
+                        PCI_VENDOR_ID_OFFSET,
+                        1,
+                        &VendorDeviceId
+                        );
+  if (EFI_ERROR (Status)) {
+    goto CLOSE_PCIIO;
+  }
+
   Status = PciIo->Attributes (
                     PciIo,
                     EfiPciIoAttributeOperationSupported,
@@ -2053,14 +2070,30 @@ XhcDriverBindingStart (
 
   if (Xhc == NULL) {
     DEBUG ((DEBUG_ERROR, "XhcDriverBindingStart: failed to create USB2_HC\n"));
-    return EFI_OUT_OF_RESOURCES;
+    Status = EFI_OUT_OF_RESOURCES;
+    goto CLOSE_PCIIO;
   }
 
-  //
-  // Enable 64-bit DMA support in the PCI layer if this controller
-  // supports it.
-  //
-  if (Xhc->HcCParams.Data.Ac64 != 0) {
+  UseDac = (Xhc->HcCParams.Data.Ac64 != 0);
+  if (VendorDeviceId == PCI_ID_VIA_VL805) {
+    // Only enable DAC if this PCI I/O instance bounds every DMA mapping.
+    Status = gBS->HandleProtocol (Controller, &gEdkiiPciDeviceDmaLimitProtocolGuid, (VOID **)&DmaLimit);
+    UseDac = UseDac && !EFI_ERROR (Status) &&
+             (DmaLimit->MaximumAddress > MAX_UINT32) && (DmaLimit->MaximumAddress < SIZE_64GB);
+    if (!UseDac && ((OriginalPciAttributes & EFI_PCI_IO_ATTRIBUTE_DUAL_ADDRESS_CYCLE) != 0)) {
+      Status = PciIo->Attributes (
+                        PciIo,
+                        EfiPciIoAttributeOperationDisable,
+                        EFI_PCI_IO_ATTRIBUTE_DUAL_ADDRESS_CYCLE,
+                        NULL
+                        );
+      if (EFI_ERROR (Status)) {
+        goto FREE_POOL;
+      }
+    }
+  }
+
+  if (UseDac) {
     Status = PciIo->Attributes (
                       PciIo,
                       EfiPciIoAttributeOperationEnable,

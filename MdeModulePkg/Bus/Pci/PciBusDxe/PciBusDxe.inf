@@ -67,6 +67,7 @@
 
 [Protocols]
   gEdkiiPciDeviceDmaLimitProtocolGuid             ## SOMETIMES_PRODUCES
+  gEdkiiPciRootBridgeDmaIoProtocolGuid            ## SOMETIMES_CONSUMES
   gEfiPciHotPlugRequestProtocolGuid               ## SOMETIMES_PRODUCES
   gEfiPciIoProtocolGuid                           ## BY_START
   gEfiDevicePathProtocolGuid                      ## BY_START

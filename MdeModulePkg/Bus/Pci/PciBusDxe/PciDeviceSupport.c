@@ -213,6 +213,15 @@ RegisterPciDevice (
   UINT8                Data8;
   BOOLEAN              HasEfiImage;
 
+  // VL805/806 advertises AC64 but implements only 36 DMA address bits.
+  if ((PciIoDevice->Pci.Hdr.VendorId == 0x1106) && (PciIoDevice->Pci.Hdr.DeviceId == 0x3483)) {
+    Status = gBS->HandleProtocol (Controller, &gEdkiiPciRootBridgeDmaIoProtocolGuid, (VOID **)&PciIoDevice->DmaIo);
+    PciIoDevice->DmaLimit.MaximumAddress = EFI_ERROR (Status) ? MAX_UINT32 : (SIZE_64GB - 1);
+    if (EFI_ERROR (Status)) {
+      PciIoDevice->DmaIo = NULL;
+    }
+  }
+
   //
   // Install the pciio protocol, device path protocol
   //
