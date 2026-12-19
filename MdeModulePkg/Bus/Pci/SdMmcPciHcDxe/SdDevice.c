@@ -1332,7 +1332,10 @@ Voltage33Retry:
   if (((ControllerVer & 0xFF) >= SD_MMC_HC_CTRL_VER_300) &&
       ((ControllerVer & 0xFF) <= SD_MMC_HC_CTRL_VER_420))
   {
-    S18r = TRUE;
+    // Request 1.8 V only when the host can perform the CMD11 switch.
+    S18r = (Private->Capability[Slot].Sdr50 != 0) ||
+           (Private->Capability[Slot].Sdr104 != 0) ||
+           (Private->Capability[Slot].Ddr50 != 0);
   } else if (((ControllerVer & 0xFF) == SD_MMC_HC_CTRL_VER_100) || ((ControllerVer & 0xFF) == SD_MMC_HC_CTRL_VER_200)) {
     S18r = FALSE;
   } else {
@@ -1370,15 +1373,9 @@ Voltage33Retry:
   } while ((Ocr & BIT31) == 0);
 
   //
-  // 6. If the S18A bit is set and the Host Controller supports 1.8V signaling
-  //    (One of support bits is set to 1: SDR50, SDR104 or DDR50 in the
-  //    Capabilities register), switch its voltage to 1.8V.
+  // 6. Switch to 1.8 V only if both sides agreed to the request.
   //
-  if (((Private->Capability[Slot].Sdr50 != 0) ||
-       (Private->Capability[Slot].Sdr104 != 0) ||
-       (Private->Capability[Slot].Ddr50 != 0)) &&
-      ((Ocr & BIT24) != 0))
-  {
+  if (S18r && ((Ocr & BIT24) != 0)) {
     Status = SdCardVoltageSwitch (PassThru, Slot);
     if (EFI_ERROR (Status)) {
       DEBUG ((DEBUG_ERROR, "SdCardIdentification: Executing SdCardVoltageSwitch fails with %r\n", Status));
@@ -1467,7 +1464,7 @@ Voltage33Retry:
   DEBUG ((DEBUG_INFO, "SdCardIdentification: Found a SD device at slot [%d]\n", Slot));
   Private->Slot[Slot].CardType = SdCardType;
 
-  Status = SdCardSetBusMode (PciIo, PassThru, Slot, Rca, ((Ocr & BIT24) != 0), SdVersion1);
+  Status = SdCardSetBusMode (PciIo, PassThru, Slot, Rca, S18r && ((Ocr & BIT24) != 0), SdVersion1);
 
   return Status;
 
