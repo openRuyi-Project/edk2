@@ -63,6 +63,9 @@
   gEfiSmbiosProtocolGuid                        ## CONSUMES
   gEfiHiiConfigAccessProtocolGuid               ## CONSUMES
 
+[FixedPcd]
+  gEfiMdeModulePkgTokenSpaceGuid.PcdFrontPageBannerLine4Left               ## CONSUMES
+
 [FeaturePcd]
 
 [Pcd]

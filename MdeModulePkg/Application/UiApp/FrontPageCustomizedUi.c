@@ -126,6 +126,23 @@ UiCustomizeFrontPageBanner (
   IN OUT EFI_STRING  *BannerStr
   )
 {
+  CONST CHAR16  *Text;
+  CHAR16        *Copy;
+
+  if ((LineIndex == 4) && LeftOrRight) {
+    Text = FixedPcdGetPtr (PcdFrontPageBannerLine4Left);
+    if (*Text != L'\0') {
+      Copy = AllocateCopyPool (StrSize (Text), Text);
+      if (Copy != NULL) {
+        if (*BannerStr != NULL) {
+          FreePool (*BannerStr);
+        }
+
+        *BannerStr = Copy;
+      }
+    }
+  }
+
   if ((LineIndex == 5) && LeftOrRight) {
     // Update STR_CUSTOMIZE_BANNER_LINE5_LEFT
     if (PcdGetBool (PcdTestKeyUsed)) {
